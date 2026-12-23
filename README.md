@@ -1,48 +1,84 @@
-# Image Classification with Transfer Learning (PyTorch ResNet-18)
+# Image Classifier: Train, Export to ONNX, Quantize, Serve
 
-Trains an image classifier on any folder of labelled images by fine-tuning an
-ImageNet-pretrained ResNet-18: the convolutional backbone stays frozen and only a new
-final layer is trained, so it works with a few hundred images and a laptop GPU or CPU.
+The full path from a folder of images to a fast, small production model. It fine-tunes an
+ImageNet ResNet-18, exports it to **ONNX** (and checks that the export gives the same answers as PyTorch),
+applies **static int8 quantization** calibrated on real images, measures accuracy, size and CPU latency
+for every variant, and serves the winner with **FastAPI + ONNX Runtime**. No PyTorch is needed at
+serving time.
+
+This replaces my 2024 transfer-learning script, which stopped at a `.pth` file. Today the hard,
+valuable part is getting a model into production cheaply, and proving it still behaves the same
+after each optimisation step.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    I["Image folders<br/>train/ and test/, one folder per class"] --> A["Augment + normalise<br/>random crop · flip"]
-    A --> R["ResNet-18 backbone<br/>ImageNet weights, frozen"]
-    R --> H["New linear head<br/>sized to your classes"]
-    H --> T["Train head with SGD<br/>keep best test accuracy"]
-    T --> C[("model.pth<br/>weights + class names")]
-    C --> P["predict: image → class + probabilities"]
-    style H fill:#0b5d63,color:#fff,stroke:#08454a
+    D[("Image folders<br/>one per class")] --> S["Stratified split<br/>train · val · test"]
+    S --> F["ResNet-18 features<br/>3 augmented views"]
+    F --> H["Linear head<br/>best val epoch"]
+    H --> X["ONNX export<br/>torch.export · dynamic batch"]
+    X --> P{"Parity check<br/>vs PyTorch"}
+    P --> Q["Static int8 quantization<br/>QDQ · per-channel · calibrated"]
+    Q --> B["Benchmark<br/>accuracy · size · p50/p95"]
+    Q --> API["FastAPI + ONNX Runtime<br/>no PyTorch in the image"]
+    style Q fill:#0b5d63,color:#fff,stroke:#08454a
 ```
+
+## Results
+
+TensorFlow flowers dataset (3,670 photos, 5 classes), split 2,576 / 547 / 547. Measured on a laptop CPU
+(Intel Raptor Lake), batch size 1, 200 runs (`artifacts/results.json`).
+
+| Model | Test accuracy | Size | CPU latency p50 / p95 |
+|---|---|---|---|
+| PyTorch fp32 | 89.6% | n/a | n/a |
+| ONNX fp32 | 89.6% | 44.8 MB | 7.95 / 8.82 ms |
+| **ONNX int8** | **89.6%** | **11.4 MB** | **2.78 / 3.41 ms** |
+
+- **Export parity:** max absolute logit difference 5 × 10⁻⁶, 100% top-1 agreement with PyTorch.
+- **Quantization:** 3.9× smaller and 2.9× faster with no accuracy loss. It agrees with fp32 on 98.4% of
+  test images, and the disagreements cancel out in accuracy.
+- **Lesson worth knowing:** with *signed* int8 activations (S8S8), the int8 model was **slower** than fp32
+  (10.9 ms vs 8.8 ms) on this CPU. Switching to *unsigned* activations (U8S8) uses x86's fast integer
+  kernels. Always benchmark a quantized model; smaller doesn't automatically mean faster.
+- Training on CPU took 2.7 minutes, because the backbone is frozen and its features are computed once.
 
 ## Tools and technology
 
 | Area | Technology |
 |---|---|
-| Deep learning | PyTorch, torchvision (`resnet18`, `ImageFolder`, transforms) |
-| Technique | Transfer learning: frozen pretrained backbone, new classification head |
-| Training | Cross-entropy loss, SGD with momentum, CUDA when available |
-| Inference | Softmax probabilities per class, class names stored in the checkpoint |
+| Training | PyTorch, torchvision ResNet-18 (ImageNet weights), frozen-backbone feature caching, AdamW, label smoothing |
+| Export | `torch.onnx.export(dynamo=True)` (torch.export based), opset 18, dynamic batch axis |
+| Optimisation | ONNX Runtime static post-training quantization: QDQ, per-channel int8 weights, uint8 activations, 200-image calibration |
+| Validation | Logit parity check, accuracy on the same test split for all 3 variants, p50/p95 latency |
+| Serving | FastAPI + ONNX Runtime + numpy/PIL preprocessing (the same function the evaluation uses, so no train/serve skew) |
+| Packaging | Slim Docker image with no PyTorch, running as a non-root user |
+| Testing | pytest: preprocessing equals torchvision exactly, stratified split, export parity, int8 size, API errors (415/400) |
 
 ## Run
 
 ```bash
 pip install -r requirements.txt
-python transfer_learning.py train --data path/to/images --epochs 10
-python transfer_learning.py predict --model model.pth --image photo.jpg
+python -m imgclf.pipeline                        # downloads flowers, trains, exports, quantizes, benchmarks
+python -m imgclf.pipeline --data my_images/      # any folder-per-class dataset
+uvicorn imgclf.api:app                           # POST /predict (multipart image)
+pytest
+
+docker build -t flower-classifier . && docker run -p 8000:8000 flower-classifier
 ```
 
-Folder layout: `images/train/<class>/*.jpg` and `images/test/<class>/*.jpg`
-(the original experiment used butterflies, cats and dogs).
+Example response from the int8 model on a held-out photo:
 
-## Notes
+```json
+{"predictions": [{"label": "daisy", "probability": 0.923}, {"label": "sunflowers", "probability": 0.0404},
+                 {"label": "roses", "probability": 0.0134}], "inference_ms": 5.25, "model": "model.int8.onnx"}
+```
 
-This rewrite fixes two bugs in the first version: the final layer was never resized to
-the number of classes (it trained a 1,000-way ImageNet head), and prediction mixed two
-different models. Class names are now saved with the weights, so predictions always map
-to the right labels.
+## Next steps
+
+Unfreeze the last ResNet block on a GPU, and compare with a CLIP zero-shot
+baseline (see [image-semantic-search-clip](https://github.com/ShaikNoorulHuda/image-semantic-search-clip)).
 
 ## Author
 

@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "dataset": "flower_photos",
+  "classes": [
+    "daisy",
+    "dandelion",
+    "roses",
+    "sunflowers",
+    "tulips"
+  ],
+  "split": {
+    "train": 2576,
+    "val": 547,
+    "test": 547
+  },
+  "train_seconds_cpu": 163.2,
+  "val_accuracy": 0.9196,
+  "test_accuracy": {
+    "pytorch_fp32": 0.8958,
+    "onnx_fp32": 0.8958,
+    "onnx_int8": 0.8958
+  },
+  "int8_vs_fp32_top1_agreement": 0.9835,
+  "onnx_parity": {
+    "max_abs_diff": 5.0067901611328125e-06,
+    "top1_agreement": 1.0
+  },
+  "size_mb": {
+    "onnx_fp32": 44.8,
+    "onnx_int8": 11.4
+  },
+  "cpu_latency_ms_batch1": {
+    "onnx_fp32": {
+      "p50": 7.95,
+      "p95": 8.82
+    },
+    "onnx_int8": {
+      "p50": 2.78,
+      "p95": 3.41
+    }
+  },
+  "cpu": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel"
+}
