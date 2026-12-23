@@ -77,8 +77,10 @@ Example response from the int8 model on a held-out photo:
 
 ## Next steps
 
-Unfreeze the last ResNet block on a GPU, and compare with a CLIP zero-shot
-baseline (see [image-semantic-search-clip](https://github.com/ShaikNoorulHuda/image-semantic-search-clip)).
+On the same test split, CLIP zero-shot reaches 93.8% with no training and a CLIP linear probe 96.2%
+(see [image-semantic-search-clip](https://github.com/ShaikNoorulHuda/image-semantic-search-clip)). The
+natural next step is to export the CLIP image encoder plus a linear head through this same ONNX and int8
+pipeline, and to unfreeze the last ResNet block on a GPU for a stronger supervised baseline.
 
 ## Author
 
